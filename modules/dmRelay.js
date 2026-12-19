@@ -22,7 +22,7 @@ const {
 	parseLog,
 } = require('./parseLog');
 const {
-	replyToSource, postParsedEmbeds, noParseableData,
+	replyToSource, postParsedResults, noParseableData,
 } = require('./respond');
 const {
 	dmpRefusal, isRelayOnlyAttachment,
@@ -46,7 +46,7 @@ const TSPACK_REGEX = /\.(tspack)$/i;
  * modal can disable the button once a relay lands. Returns the token, or
  * undefined if no server is relayable (the parse is still delivered).
  */
-async function offerRelay(client, source, attachment, author, embeds, loggyUrl = null) {
+async function offerRelay(client, source, attachment, author, components, loggyUrl = null) {
 	const servers = await dmRelayStore.getRelayableServers(client);
 	if (!servers.length) {
 		return undefined;
@@ -56,24 +56,24 @@ async function offerRelay(client, source, attachment, author, embeds, loggyUrl =
 	const record = {
 		attachment,
 		author,
-		embeds,
+		components,
 		loggyUrl,
 		offerMessageId: null,
 		createdAt: Date.now(),
 	};
 	dmRelayStore.createPending(token, record);
 
-	const components = buildRelayButtonRow(token, attachment.name);
+	const buttonRow = buildRelayButtonRow(token, attachment.name);
 
 	if (typeof source.followUp === 'function') {
 		source.followUp({
-			components,
+			components: buttonRow,
 			flags: MessageFlags.Ephemeral,
 		});
 	}
 	else {
 		const offer = await source.channel.send({
-			components,
+			components: buttonRow,
 		});
 		record.offerMessageId = offer.id;
 	}
@@ -87,7 +87,7 @@ async function offerRelay(client, source, attachment, author, embeds, loggyUrl =
  * and then offered the single relay button. Nothing auto-relays from DMs
  * anymore; the .dmp refusal is the only flow that never sees the button.
  *
- * Delivery of the parsed embeds is this module's job because both callers are
+ * Delivery of the parsed components is this module's job because both callers are
  * message-or-interaction sources that post in place; parseLog only returns them.
  */
 async function handleLog(client, source, attachment, author, opts = {}) {
@@ -151,15 +151,15 @@ async function handleLog(client, source, attachment, author, opts = {}) {
 	// Everything else is a text log that may or may not hold a troubleshooting
 	// block. opts carries anyTextFile for the explicit /uploadlog path; the
 	// message trigger keeps its strict filename gate by passing nothing.
-	const embeds = await parseLog(client, attachment, {
+	const components = await parseLog(client, attachment, {
 		...opts,
 		guildId: source.guildId,
 	});
 
-	if (embeds && embeds.length > 0) {
+	if (components && components.length > 0) {
 		// replyToSource covers both: an already-deferred interaction gets editReply,
 		// a Message gets reply.
-		await postParsedEmbeds(source, embeds);
+		await postParsedResults(source, components);
 	}
 	else {
 		// Interactions (/uploadlog run from DMs) are deferred and must be resolved
@@ -174,7 +174,7 @@ async function handleLog(client, source, attachment, author, opts = {}) {
 		return undefined;
 	}
 
-	return offerRelay(client, source, attachment, author, embeds ?? null);
+	return offerRelay(client, source, attachment, author, components ?? null);
 }
 
 module.exports = {

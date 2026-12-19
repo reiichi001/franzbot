@@ -32,7 +32,7 @@ const {
 	parseLog,
 } = require('../modules/parseLog');
 const {
-	replyToSource, failAfterDefer, noParseableData,
+	postParsedResults, failAfterDefer, noParseableData,
 } = require('../modules/respond');
 const dmRelay = require('../modules/dmRelay');
 
@@ -106,28 +106,20 @@ exports.run = async (client, interaction) => {
 			return;
 		}
 
-		// Generic log: hand off to the parse pipeline, then deliver the results
-		// ourselves. Relaying the parsed embeds back here is this command's job —
-		// parseLog only returns them.
 		// anyTextFile is an explicit-upload opt-in: the message-trigger flow keeps
 		// its strict filename gate so arbitrary text attachments aren't parsed.
-		const embeds = await parseLog(client, attachment, {
+		const components = await parseLog(client, attachment, {
 			anyTextFile: true,
 			guildId: interaction.guildId,
 		});
-		if (!embeds || embeds.length === 0) {
+		if (!components?.length) {
 			// Valid log, nothing to analyze: drop the public "thinking" message and
 			// answer ephemerally so the interaction is never left unresolved.
 			await noParseableData(interaction, attachment.name);
 			return;
 		}
 
-		await replyToSource(interaction, {
-			embeds,
-			allowedMentions: {
-				repliedUser: false,
-			},
-		});
+		await postParsedResults(interaction, components);
 	}
 	catch (e) {
 		// Hide the public "thinking" message and surface the error ephemerally.

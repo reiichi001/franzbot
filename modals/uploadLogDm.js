@@ -26,7 +26,7 @@ const {
 	parseLog,
 } = require('../modules/parseLog');
 const {
-	failAfterDefer, noticeAfterDefer, noParseableData,
+	failAfterDefer, noticeAfterDefer, noParseableData, postParsedResults, sendLogReply,
 } = require('../modules/respond');
 const {
 	uploadTspackToS3,
@@ -237,17 +237,14 @@ async function handleUploadDm(client, interaction) {
 		// goes through the parse pipeline; anyTextFile is the explicit-upload
 		// opt-in, as in the guild modal.
 		let loggyUrl = null;
-		let embeds = [];
+		let components = [];
 		if (TSPACK_REGEX.test(attachment.name)) {
 			({
 				loggyUrl,
 			} = await uploadTspackToS3(client, attachment, interaction.user, 'directmessage'));
 		}
-		else if (isRelayOnlyAttachment(attachment.name)) {
-			embeds = [];
-		}
-		else {
-			embeds = await parseLog(client, attachment, {
+		else if (!isRelayOnlyAttachment(attachment.name)) {
+			components = await parseLog(client, attachment, {
 				anyTextFile: true,
 				guildId: interaction.guildId,
 			}) ?? [];
@@ -260,10 +257,8 @@ async function handleUploadDm(client, interaction) {
 					embeds: [loggyEmbed(loggyUrl)],
 				});
 			}
-			else if (embeds.length > 0) {
-				await interaction.editReply({
-					embeds,
-				});
+			else if (components.length > 0) {
+				await postParsedResults(interaction, components);
 			}
 			else if (isRelayOnlyAttachment(attachment.name)) {
 				// Crash/injector/event logs were never parsed, so the
@@ -284,7 +279,7 @@ async function handleUploadDm(client, interaction) {
 		const result = await dmRelayStore.sendRelayPayload(client, serverKey, {
 			attachment,
 			author: interaction.user,
-			embeds,
+			components,
 			loggyUrl,
 		});
 		// The server was validated live before the defer, but its channel can
@@ -302,12 +297,12 @@ async function handleUploadDm(client, interaction) {
 		// unparseable file (relay-only types, or a parse that found nothing)
 		// just says where it went — claiming results below would be a lie.
 		const relayedBit = `Relayed \`${attachment.name}\` to **${result.server.label}**.`;
-		if (mode === MODE_PARSE_RELAY && (embeds.length > 0 || loggyUrl)) {
-			await interaction.editReply({
+		if (mode === MODE_PARSE_RELAY && (components.length > 0 || loggyUrl)) {
+			await sendLogReply(interaction, {
 				content: loggyUrl
 					? `${relayedBit}\n${loggyEmbed(loggyUrl).description}`
 					: `${relayedBit}\nThe parsed results are below, and were relayed with the file.`,
-				embeds,
+				components,
 			});
 			return;
 		}

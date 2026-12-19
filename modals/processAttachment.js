@@ -35,8 +35,11 @@ const {
 	parseLog,
 } = require('../modules/parseLog');
 const {
-	failAfterDefer, mentionTag,
+	failAfterDefer, mentionTag, sendLogMessage, sendLogReply,
 } = require('../modules/respond');
+const {
+	textDisplay,
+} = require('../modules/parse/components');
 const {
 	resolve: resolvePending, deletePending,
 } = require('../modules/pendingAttachmentStore');
@@ -75,7 +78,7 @@ const MODE_OPTIONS = [
 const VALID_MODES = new Set(MODE_OPTIONS.map(o => o.value));
 
 // A tspack is the one "special" file with a parse-mode answer: it cannot produce
-// troubleshooting embeds, but its S3 copy is what Loggy reads, so a parse mode
+// troubleshooting results, but its S3 copy is what Loggy reads, so a parse mode
 // can hand back a Loggy link without relaying anything.
 const TSPACK_NAME = /.*\.(tspack)$/iu;
 function isTspackAttachment(name) {
@@ -234,8 +237,7 @@ async function resolveConfiguredRelayChannel(client, guildId) {
 }
 
 /**
- * Whether Franzbot can post the logs (message + attachments + embeds) in
- * `channel`.
+ * Whether Franzbot can post the logs and their parse results in `channel`.
  */
 function botCanPost(channel) {
 	const botMember = channel.guild?.members?.me;
@@ -246,7 +248,6 @@ function botCanPost(channel) {
 	return Boolean(perms?.has([
 		PermissionFlagsBits.SendMessages,
 		PermissionFlagsBits.AttachFiles,
-		PermissionFlagsBits.EmbedLinks,
 	]));
 }
 
@@ -329,7 +330,7 @@ async function handleSubmission(client, interaction) {
 
 	// --- Special files ------------------------------------------------------
 	// tspack / appcrash / dalamud.injector logs have dedicated relay handling in
-	// modules/relayFile.js and can never produce troubleshooting embeds. A
+	// modules/relayFile.js and can never produce troubleshooting results. A
 	// tspack must never produce a public Loggy link, so it force-relays in every
 	// mode except "Post privately" — the same behavior as the guild upload
 	// modal's "Post publicly (still force a relay if it's a tspack)" — and the
@@ -406,14 +407,12 @@ async function handleSubmission(client, interaction) {
 		for (const attachment of relaySpecials) {
 			await relayFile(client, interaction, attachment, owner, interaction.channel, false);
 		}
-		const answer = relaySpecials.length > 0
-			? payload => interaction.followUp(payload)
-			: payload => interaction.editReply(payload);
+		const followUp = relaySpecials.length > 0;
+		const answer = followUp ? payload => interaction.followUp(payload) : payload => interaction.editReply(payload);
 
-		// parseLog only returns embeds — this handler decides where they go.
-		// A tspack has no parseable content, but its S3 copy backs a Loggy reader,
-		// so that link stands in for the parse results.
-		const embeds = [];
+		// A tspack's Loggy link stands in for parse results. Use a Text Display
+		// so it can coexist with parsed cards in a mixed selection.
+		const components = [];
 		for (const attachment of parseable) {
 			if (isTspackAttachment(attachment.name)) {
 				const {
@@ -426,22 +425,20 @@ async function handleSubmission(client, interaction) {
 					},
 					interaction.guildId
 				);
-				embeds.push({
-					description: `Read provided logs on [Loggy](${loggyUrl})`,
-				});
+				components.push(textDisplay(`Read provided logs on [Loggy](${loggyUrl})`));
 				continue;
 			}
-			const fileEmbeds = await parseLog(client, attachment, {
+			const fileComponents = await parseLog(client, attachment, {
 				anyTextFile: true,
 				guildId: interaction.guildId,
 			}) ?? [];
-			embeds.push(...fileEmbeds);
+			components.push(...fileComponents);
 		}
 
 		const names = parseable
 			.map(attachment => `\`${attachment.name}\``)
 			.join(', ');
-		const parsed = embeds.length > 0;
+		const parsed = components.length > 0;
 		// Name the Loggy link when every parseable file was a tspack; a mixed
 		// selection still reads as parsed results.
 		const allTspack = parseable.length > 0
@@ -465,18 +462,21 @@ async function handleSubmission(client, interaction) {
 			// about the upload in the relay channel, where they can page the
 			// person who actually posted the logs.
 			const canReplyHere = canUserTypeInSource(interaction);
-			const posted = await destination.send({
-				// Two attributions: when the moderator relays their own message's
-				// files, the simple form stands; when they relay someone else's
-				// (the usual case), name both who relayed and who uploaded.
+			const posted = await sendLogMessage(payload => destination.send(payload), {
+				// Name both the moderator and the uploader when they differ.
 				content: owner?.id === interaction.user.id
 					? `${mentionTag(owner)} uploaded ${names} in ${sourceRef}, processed with Franzbot.`
 					: `${mentionTag(interaction.user)} has relayed ${mentionTag(owner)}'s ${names} from ${sourceRef}.`,
-				embeds,
+				components,
 				files: parseable,
-				allowedMentions: {
-					parse: canReplyHere ? [] : ['users'],
-				},
+				notifyUsers: canReplyHere
+					? []
+					: [
+						...new Set([
+							interaction.user.id,
+							owner?.id,
+						].filter(Boolean)),
+					],
 			});
 			if (!canReplyHere) {
 				// Leave nothing public behind in a channel they can't write in.
@@ -497,10 +497,12 @@ async function handleSubmission(client, interaction) {
 			return;
 		}
 
-		await answer({
+		await sendLogReply(interaction, {
 			content: summary,
-			embeds,
+			components,
 			files: parseable,
+		}, {
+			followUp,
 		});
 		// Cleanup runs only after the reply landed; anything relayed above has
 		// long since been posted. A repost/delete failure is logged, not raised:

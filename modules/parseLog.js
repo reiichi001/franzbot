@@ -23,7 +23,7 @@ async function decodeBase64(data) {
 
 /**
  * Parse the given base64 payload using the appropriate parser.
- * Returns the embeds (no reply) so parseLog can combine every parse kind into
+ * Returns the components (no reply) so parseLog can combine every parse kind into
  * a single result set.
  * Each parser has its own signature — TROUBLESHOOTING also takes a guild id
  * (for the custom-repo nag's guild check), the others just filename + data.
@@ -54,7 +54,7 @@ async function parseForType(type, client, guildId, filename, jsonData) {
  *     message-driven flows keep the strict filename gate.
  *   guildId - the guild the upload came from, for parsers that vary their
  *     output by guild. A DM has none — pass undefined and they fall back.
- * @returns {Promise<object[]>} The collected embeds, or undefined on failure.
+ * @returns {Promise<object[]>} The collected components, or undefined on failure.
  */
 exports.parseLog = async (client, attachment, opts = {}) => {
 	// Message-driven flows keep the strict filename guard so arbitrary text
@@ -79,7 +79,7 @@ exports.parseLog = async (client, attachment, opts = {}) => {
 			'LASTEXCEPTION:',
 		];
 
-		// Collect every prefix's embeds; the relay chooser needs the full set.
+		// Collect every prefix's components; the relay chooser needs the full set.
 		const all = [];
 		for (const prefix of prefixes) {
 			// Colon needs no escaping — the old `\:` was an invalid escape that
@@ -99,12 +99,12 @@ exports.parseLog = async (client, attachment, opts = {}) => {
 				// attachment handling reusable from a messageCreate or an interaction.
 				const decoded = await decodeBase64(base64Payload);
 				const jsonData = JSON.parse(decoded);
-				const embeds = await parseForType(type, client, opts.guildId, attachment.name, jsonData);
-				all.push(...embeds);
+				const components = await parseForType(type, client, opts.guildId, attachment.name, jsonData);
+				all.push(...components);
 			}
 		}
 
-		// Every matched prefix's embeds are returned together. Replying per-prefix
+		// Every matched prefix's components are returned together. Replying per-prefix
 		// would use editReply, which REPLACES the previous reply — so a caller that
 		// replied inside the loop would only ever show the LAST parse kind
 		// (LASTEXCEPTION). Callers post the whole set as one message.

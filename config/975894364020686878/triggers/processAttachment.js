@@ -4,7 +4,7 @@ const {
 	parseLog,
 } = require("../../../modules/parseLog.js");
 const {
-	postParsedEmbeds,
+	postParsedResults,
 } = require("../../../modules/respond.js");
 const {
 	relayFile,
@@ -48,11 +48,11 @@ exports.execute = async (client, message) => {
 			// parseLog only parses and returns; posting the results is this
 			// trigger's job. No anyTextFile here — a message attachment keeps the
 			// strict filename gate so arbitrary text files aren't parsed.
-			const embeds = await parseLog(client, attachment, {
+			const components = await parseLog(client, attachment, {
 				guildId: message.guild?.id,
 			});
-			if (embeds?.length) {
-				await postParsedEmbeds(message, embeds);
+			if (components?.length) {
+				await postParsedResults(message, components);
 			}
 		}
 

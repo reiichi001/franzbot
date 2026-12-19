@@ -22,7 +22,7 @@ const {
 	parseLog,
 } = require('../modules/parseLog');
 const {
-	failAfterDefer, mentionTag,
+	failAfterDefer, mentionTag, sendLogMessage, sendLogReply,
 } = require('../modules/respond');
 
 // Component ids. The modal shares the button's id so modal submits dispatch to
@@ -169,7 +169,7 @@ async function resolveConfiguredRelayChannel(client, guildId) {
 }
 
 /**
- * Whether Franzbot can post the log (message + attachment + embed) in `channel`.
+ * Whether Franzbot can post the log and its parse results in `channel`.
  */
 function botCanPost(channel) {
 	const botMember = channel.guild?.members?.me;
@@ -180,7 +180,6 @@ function botCanPost(channel) {
 	return Boolean(perms?.has([
 		PermissionFlagsBits.SendMessages,
 		PermissionFlagsBits.AttachFiles,
-		PermissionFlagsBits.EmbedLinks,
 	]));
 }
 
@@ -334,14 +333,13 @@ async function handleUpload(client, interaction) {
 		: {});
 
 	try {
-		// parseLog only returns embeds — the modal decides where the results go,
-		// which may be a different channel from the button's.
-		const embeds = await parseLog(client, attachment, {
+		// The modal decides where to post the parsed components.
+		const components = await parseLog(client, attachment, {
 			anyTextFile: true,
 			guildId: interaction.guildId,
 		}) ?? [];
 
-		const parsed = embeds.length > 0;
+		const parsed = components.length > 0;
 		const summary = parsed
 			? `Parsed results for \`${attachment.name}\`:`
 			: `No troubleshooting data (TROUBLESHOOTING / TROUBLESHXLTING / LASTEXCEPTION) was found in `
@@ -361,19 +359,12 @@ async function handleUpload(client, interaction) {
 			// the tag becomes a real mention instead: staff learn about the upload
 			// in the relay channel, where they can page the user in.
 			const canReplyHere = canUserTypeInSource(interaction);
-			const posted = await destination.send({
-				// Attribution, so the support team reading the relay channel knows
-				// who to ask and where the conversation is. Normally this is a
-				// "no-mention" tag — copyable for a ping later without notifying the
-				// uploader now. `parse: []` also keeps a mention that happens to
-				// appear inside the file's name from firing.
+			const posted = await sendLogMessage(payload => destination.send(payload), {
 				content: `${mentionTag(interaction.user)} uploaded `
 					+ `\`${attachment.name}\` from ${sourceRef} with Franzbot.`,
-				embeds,
+				components,
 				files: [attachment],
-				allowedMentions: {
-					parse: canReplyHere ? [] : ['users'],
-				},
+				notifyUsers: canReplyHere ? [] : [interaction.user.id],
 			});
 			if (!canReplyHere) {
 				// Leave nothing public behind in a channel they can't write in.
@@ -393,9 +384,9 @@ async function handleUpload(client, interaction) {
 			return;
 		}
 
-		await interaction.editReply({
+		await sendLogReply(interaction, {
 			content: summary,
-			embeds,
+			components,
 			files: [attachment],
 		});
 	}

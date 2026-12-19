@@ -3,7 +3,7 @@
 // button's customId carries the pending token, and the modal's customId carries
 // it onward — both dispatch to their own collection by `customId.split(':')[0]`).
 //
-// The file to relay and any parsed embeds are NOT chosen here — they are the
+// The file to relay and any parsed components are NOT chosen here — they are the
 // pending record the token stands for (modules/dmRelayStore.js), since a modal
 // file field cannot be prefilled with an attachment that already arrived.
 

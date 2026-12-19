@@ -8,9 +8,8 @@
 // lets all three (modules/dmRelay.js, buttons/dmRelay.js, modals/*) require it
 // without a require cycle.
 //
-// No discord.js payloads are built here — everything reaches Discord through
-// `client`, and the delivery functions return plain result objects the callers
-// render. The one import is the PermissionFlagsBits enum, for the access check.
+// Discord message formatting lives in respond.js. The delivery functions here
+// return plain result objects that callers can use in their own replies.
 
 const {
 	readdirSync,
@@ -19,14 +18,14 @@ const {
 	PermissionFlagsBits,
 } = require('discord.js');
 const {
-	mentionTag,
+	mentionTag, sendLogMessage,
 } = require('./respond');
 const {
 	maxUploadBytesForTier,
 } = require('./processAttachment');
 const DiscordSnowflake = require('discord-snowflake');
 
-// token -> { attachment, author, embeds, createdAt, loggyUrl, offerMessageId }
+// token -> { attachment, author, components, createdAt, loggyUrl, offerMessageId }
 // awaiting a relay choice. `loggyUrl` is set for tspacks, whose S3/Loggy step
 // already ran when the offer was made — relaying must NOT re-upload. `offerMessageId`
 // is the DM-channel message carrying the relay button (message sources only), so
@@ -166,7 +165,7 @@ function relayFailureNotice(reason, serverLabel) {
 }
 
 /**
- * Send a pending-style payload (file + parsed embeds + optional Loggy embed) to
+ * Send a pending-style payload (file + parsed components + optional Loggy embed) to
  * `serverKey`'s configured relay channel. Does the same live revalidation the
  * old chooser buttons did: the server list is filtered on servers the bot can
  * actually reach and post in, so a miss means that server has since become
@@ -214,27 +213,30 @@ async function sendRelayPayload(client, serverKey, payload) {
 		};
 	}
 
-	const embeds = [...payload.embeds ?? []];
+	const content = `${mentionTag(payload.author)} relayed a log from DMs`;
+	const files = [payload.attachment];
 	if (payload.loggyUrl) {
-		// Tspacks are not parseable, but their S3 copy is: this is the same
-		// "Read provided logs on Loggy" embed the dedicated flow always added.
-		embeds.push({
-			description: `Read provided logs on [Loggy](${payload.loggyUrl})`,
+		// Tspacks don't produce parsed components. Keep their existing Loggy embed.
+		await relayChannel.send({
+			content,
+			files,
+			embeds: [
+				{
+					description: `Read provided logs on [Loggy](${payload.loggyUrl})`,
+				},
+			],
+			allowedMentions: {
+				parse: [],
+			},
 		});
 	}
-
-	await relayChannel.send({
-		content: `${mentionTag(payload.author)} relayed a log from DMs`,
-		embeds,
-		files: [payload.attachment],
-		// The `<@id>` in the content must render, but must not notify — an
-		// empty parse list is the no-mention switch. `repliedUser` is moot
-		// (this is not a reply) but explicit.
-		allowedMentions: {
-			parse: [],
-			repliedUser: false,
-		},
-	});
+	else {
+		await sendLogMessage(message => relayChannel.send(message), {
+			content,
+			files,
+			components: payload.components,
+		});
+	}
 	return {
 		ok: true,
 		server,

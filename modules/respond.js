@@ -9,8 +9,11 @@
 // repo, so the reply/editReply/followUp decisions are made in exactly one file.
 
 const {
-	MessageFlags,
+	MessageFlags, RESTJSONErrorCodes,
 } = require('discord.js');
+const {
+	buildLogMessages, textDisplay,
+} = require('./parse/components');
 
 /**
  * Reply to a source that is either a Discord Message or an Interaction.
@@ -39,17 +42,82 @@ function mentionTag(author) {
 	return `<@${author.id}> (**${author.username ?? 'Unknown'}** (${author.id}))`;
 }
 
-/**
- * Post parsed embeds back to the source. Used by the message-driven paths
- * (the per-guild processAttachment triggers and the DM relay) which deliver the
- * parse results in place; the explicit-upload paths build their own reply.
- */
-function postParsedEmbeds(source, embeds) {
-	return replyToSource(source, {
-		embeds,
-		allowedMentions: {
-			repliedUser: false,
-		},
+// The primary message is the one relays link in their receipts. Continuations
+// are sent in order and all component payloads are discarded after delivery.
+async function sendLogMessage(send, options, sendMore = send) {
+	const [
+		first,
+		...rest
+	] = buildLogMessages(options);
+	const posted = await send(first);
+	for (const payload of rest) {
+		if (await sendMore(payload, posted, first) === false) {
+			break;
+		}
+	}
+	return posted;
+}
+
+function sendLogReply(source, options, {
+	followUp = false,
+} = {}) {
+	const reply = payload => replyToSource(source, payload);
+	const replyOptions = {
+		...options,
+		expandCollapsibles: source.guildId === null || source.ephemeral === true,
+	};
+	if (typeof source.editReply !== 'function') {
+		return sendLogMessage(reply, replyOptions);
+	}
+
+	// A follow-up does not inherit the defer's visibility after editReply.
+	const sendFollowUp = payload => source.followUp(source.ephemeral
+		? {
+			...payload,
+			flags: (payload.flags ?? 0) | MessageFlags.Ephemeral,
+		}
+		: payload);
+	return sendLogMessage(followUp ? sendFollowUp : reply, replyOptions, async (payload, posted, first) => {
+		try {
+			await sendFollowUp(payload);
+			return true;
+		}
+		catch (error) {
+			if (error.code !== RESTJSONErrorCodes.ThisInteractionHasHitTheMaximumNumberOfFollowUpMessages) {
+				throw error;
+			}
+			// Some user-installed interactions only allow five follow-ups.
+			// Keep the delivered parts and mark the first one as incomplete.
+			const notice = {
+				flags: first.flags,
+				components: [
+					textDisplay('-# Incomplete: Discord limited how many parts Franzbot could send.'),
+					...first.components.slice(1),
+				],
+				allowedMentions: {
+					parse: [],
+				},
+			};
+			try {
+				if (followUp) {
+					await source.webhook.editMessage(posted.id, notice);
+				}
+				else {
+					await source.editReply(notice);
+				}
+			}
+			catch (editError) {
+				// Do not let a failed notice delete results already delivered.
+				console.error('Could not mark the log parse as incomplete:', editError.code ?? editError.message);
+			}
+			return false;
+		}
+	});
+}
+
+function postParsedResults(source, components) {
+	return sendLogReply(source, {
+		components,
 	});
 }
 
@@ -113,7 +181,9 @@ async function noParseableData(interaction, name) {
 module.exports = {
 	replyToSource,
 	mentionTag,
-	postParsedEmbeds,
+	postParsedResults,
+	sendLogMessage,
+	sendLogReply,
 	failAfterDefer,
 	noticeAfterDefer,
 	noParseableData,
